@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Тайный Санта</title>
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@600;800&family=Nunito:wght@400;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;font:17px/1.5 Nunito,sans-serif;color:#fff;text-align:center;padding:32px 16px;
+ background:radial-gradient(#ffffff55 1.5px,transparent 2px) 0 0/70px 70px,radial-gradient(#ffffff33 1px,transparent 2px) 30px 40px/50px 50px,linear-gradient(#12224d,#27508a) fixed}
+main{max-width:520px;margin:auto}
+h1{font:800 clamp(30px,9vw,46px)/1.1 Unbounded,sans-serif;margin:0 0 12px}
+.card{background:#fffaf2;color:#1b2547;border-radius:28px;padding:24px;margin-top:24px;box-shadow:0 20px 50px #0006}
+textarea,input{width:100%;font:inherit;padding:14px;border:2px solid #cfd6e8;border-radius:14px;background:#fff;color:#1b2547}
+button{font:700 17px Nunito,sans-serif;border:0;border-radius:99px;padding:13px 24px;background:#d6283f;color:#fff;cursor:pointer;margin-top:12px}
+button:focus-visible{outline:3px solid #ffc94a;outline-offset:2px}
+button:disabled{opacity:.5}
+.names{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.names button{background:#1f7a55;margin:0}
+.gift{width:170px;height:150px;margin:50px auto 16px;position:relative;background:linear-gradient(90deg,#d6283f 40%,#ffc94a 40% 60%,#d6283f 60%);border-radius:8px;padding:0;display:block}
+.gift i{position:absolute;left:-10px;right:-10px;top:-18px;height:36px;border-radius:8px;background:linear-gradient(90deg,#ee3b52 41%,#ffd569 41% 59%,#ee3b52 59%);transition:.6s}
+.gift i:before{content:"🎀";position:absolute;font-size:46px;left:50%;top:-44px;transform:translateX(-50%);font-style:normal}
+.open i{transform:translateY(-70px) rotate(-18deg);opacity:0}
+.who{font:800 32px Unbounded,sans-serif;color:#d6283f;overflow-wrap:anywhere}
+@media(prefers-reduced-motion:reduce){.gift i{transition:none}}
+</style>
+</head>
+<body>
+<main>
+<h1>Тайный Санта</h1>
+<div id="app">Загрузка…</div>
+</main>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script>
+// ВСТАВЬ СЮДА АДРЕС СВОЕЙ БАЗЫ FIREBASE
+const DB_URL = "https://secret-santa-a7151-default-rtdb.firebaseio.com";
+
+const app = document.getElementById('app');
+const esc = s => s.replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const rand = n => crypto.getRandomValues(new Uint32Array(1))[0] % n;
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2,'0')).join('');
+const load = k => { try { return localStorage.getItem(k) } catch { return null } };
+const save = (k,v) => { try { localStorage.setItem(k,v) } catch {} };
+const card = html => app.innerHTML = '<div class="card">' + html + '</div>';
+const device = load('santa-device') || newId();
+save('santa-device', device);
+
+function setup(db){
+  card('<p>Напиши имена участников, каждое с новой строки.</p><textarea id="t" rows="8" placeholder="Анна\nДавид\nМария"></textarea><button id="go">Перемешать и создать игру</button><p id="err" role="alert"></p>');
+  go.onclick = async () => {
+    const names = t.value.split('\n').map(s => s.trim()).filter(Boolean);
+    if (names.length < 3) return err.textContent = 'Нужно минимум 3 имени.';
+    if (new Set(names.map(s => s.toLowerCase())).size < names.length) return err.textContent = 'Есть одинаковые имена. Добавь фамилию или букву.';
+    const mix = [...names];
+    for (let i = mix.length - 1; i > 0; i--) { const j = rand(i+1); [mix[i],mix[j]] = [mix[j],mix[i]]; }
+    // Круг: каждый дарит следующему, поэтому себя никто не вытянет
+    const list = mix.map((n,i) => ({n, to: mix[(i+1) % mix.length]})).sort((a,b) => a.n.localeCompare(b.n));
+    const id = newId();
+    go.disabled = true;
+    try {
+      await db.ref('games/' + id).set({list});
+      location.hash = id;
+    } catch { go.disabled = false; err.textContent = 'Не получилось сохранить. Проверь правила базы.'; }
+  };
+}
+
+function play(db, id){
+  const ref = db.ref('games/' + id);
+  let list, chosen = null;
+  function render(){
+    const mine = list.find(p => p.by === device);
+    const share = '<button id="copy">Скопировать ссылку на игру</button>';
+    if (mine) {
+      card('<p>' + esc(mine.n) + ', нажми на подарок. Никому не показывай!</p><button class="gift" id="g" aria-label="Открыть подарок"><i></i></button><div id="res" aria-live="polite"></div>' + share);
+      g.onclick = () => { const o = g.classList.toggle('open'); res.innerHTML = o ? '<p>Ты даришь подарок:</p><div class="who">' + esc(mine.to) + '</div>' : ''; };
+    } else if (chosen !== null && !list[chosen].by) {
+      card('<p>Ты точно <b>' + esc(list[chosen].n) + '</b>? Изменить потом нельзя.</p><button id="yes">Да, это я</button> <button id="no">Назад</button>');
+      no.onclick = () => { chosen = null; render(); };
+      yes.onclick = async () => {
+        yes.disabled = true;
+        const i = chosen;
+        await ref.transaction(game => {
+          if (!game) return game;
+          if (game.list[i].by || game.list.some(p => p.by === device)) return;
+          game.list[i].by = device;
+          return game;
+        }, undefined, false);
+        chosen = null; render();
+      };
+    } else {
+      const free = list.map((p,i) => p.by ? '' : '<button data-i="' + i + '">' + esc(p.n) + '</button>').join('');
+      card((free ? '<p><b>Кто ты?</b> Выбери своё имя.</p><div class="names">' + free + '</div>' : '<p>Все подарки уже разобраны 🎄</p>') + '<p>Открыли: ' + list.filter(p => p.by).length + ' из ' + list.length + '</p>' + share);
+      app.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { chosen = +b.dataset.i; render(); });
+    }
+    const c = document.getElementById('copy');
+    if (c) c.onclick = () => navigator.clipboard.writeText(location.href).then(() => c.textContent = 'Ссылка скопирована');
+  }
+  ref.on('value', s => {
+    if (!s.exists()) return card('<p>Игра не найдена. Проверь ссылку.</p>');
+    list = s.val().list; render();
+  }, () => card('<p>Нет доступа к базе. Проверь правила Firebase.</p>'));
+}
+
+if (!DB_URL.startsWith('https://')) card('<p>Сайт почти готов: вставь адрес базы Firebase в строку <b>DB_URL</b> в файле index.html.</p>');
+else {
+  firebase.initializeApp({databaseURL: DB_URL});
+  const db = firebase.database();
+  const id = location.hash.slice(1);
+  id ? play(db, id) : setup(db);
+  onhashchange = () => location.reload();
+}
+</script>
+</body>
+</html>
